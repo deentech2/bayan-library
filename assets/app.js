@@ -196,10 +196,11 @@ if(box){
       // fuzzy runs for a word the exact pass could not place, and also when the exact
       // result set is thin, so a correctly spelled query still reaches an OCR-spelled
       // occurrence in the text
-      var thin=Object.keys(score).length<12;
+      // fuzzy always runs: a reader who spells a word correctly must still reach the
+      // OCR-spelled occurrence of it in the text. Fuzzy weight stays below exact weight.
       terms.forEach(function(w){
-        if(hitExact[w] && !thin) return;
-        var cand=fuzzyCandidates(w,fzi,idx.v);
+        if(hitExact[w] && Object.keys(score).length>200) return;
+        var cand=fuzzyCandidates(w,fzi,idx.v).filter(function(c){return c.w!==w});
         if(!cand.length) return;
         fuzzyUsed.push(w+'→'+cand[0].w);
         var tix2=ti++;
