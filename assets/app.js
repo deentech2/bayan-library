@@ -168,13 +168,13 @@ if(box){
   }
   if(q){
     var t0=(window.performance&&performance.now)?performance.now():Date.now();
+    var tFetch=(window.performance&&performance.now)?performance.now():Date.now();
     Promise.all([
       fetch('data/search-index.json').then(function(r){return r.json()}),
       fetch('data/titles.json').then(function(r){return r.json()}),
-      fetch('data/texts.json').then(function(r){return r.json()}).catch(function(){return {}}),
       fetch('data/search-fz.json').then(function(r){return r.json()}).catch(function(){return {}})
     ]).then(function(res){
-      var idx=res[0],titles=res[1],texts=res[2],fzi=res[3];
+      var idx=res[0],titles=res[1],fzi=res[2],texts={};
       var terms=nrm(q).split(/\s+/).filter(function(w){return w.length>=2});
       var score={},hitExact={},hits={},ti=0;
       function addDoc(i,w,weight,term){score[i]=(score[i]||0)+weight;
@@ -218,6 +218,12 @@ if(box){
         });
       }
       // a chapter that answers every word of the query outranks one that answers a word
+      var corrected=[];
+      terms.forEach(function(w){ if(!hitExact[w]){ var c=fuzzyCandidates(w,fzi,idx.v); if(c.length) corrected.push(c[0].w) } });
+      if(corrected.length) Object.keys(score).forEach(function(k){
+        var tt=(titles[k]||[])[1]||'';
+        for(var z=0;z<corrected.length;z++) if(tt.indexOf(corrected[z])>=0){score[k]+=2;break}
+      });
       var need={};Object.keys(hits).forEach(function(k){need[k]=Object.keys(hits[k]).length});
       var maxNeed=Math.max.apply(null,[1].concat(Object.keys(need).map(function(k){return need[k]})));
       Object.keys(score).forEach(function(k){
@@ -227,6 +233,7 @@ if(box){
       var ms=Math.round(((window.performance&&performance.now)?performance.now():Date.now())-t0);
       if(!out.length){box.innerHTML='<p class="lead">لا نتائج عن «'+esc(q)+'».</p>';return}
       document.body.setAttribute('data-search-ms',ms);   // measurement, not furniture
+      document.body.setAttribute('data-search-load-ms',Math.round(((window.performance&&performance.now)?performance.now():Date.now())-tFetch));
       box.innerHTML='<p class="rcount">'+out.length+' نتيجة عن «'+esc(q)+'»</p>'+out.map(function(o){
         var t=titles[o.i]||[], txt=(texts[o.i]||'');
         var sn=txt?snippet(txt,terms,phr):'';
@@ -236,6 +243,19 @@ if(box){
           +(sn?'<p class="rsnip">'+sn+'</p>':'')+'</a>';
       }).join('');
       if(window.console&&console.log) console.log('[search] '+q+' → '+out.length+' results in '+ms+' ms', fuzzyUsed);
+      // snippets need the chapter text; fetch it after the results are on screen
+      fetch('data/texts.json').then(function(r){return r.json()}).then(function(tx){
+        var snips=box.querySelectorAll('.rsnip');
+        out.forEach(function(o,n){
+          var t=titles[o.i]||[], raw=tx[o.i]||'';
+          if(!raw) return;
+          var el=box.querySelectorAll('a.rescard')[n];
+          if(!el) return;
+          var p=el.querySelector('.rsnip');
+          if(!p){p=document.createElement('p');p.className='rsnip';el.appendChild(p)}
+          p.innerHTML=snippet(raw,terms,phr);
+        });
+      }).catch(function(){});
       var y=sessionStorage.getItem(skey);
       if(y) setTimeout(function(){window.scrollTo(0,+y)},60);
     }).catch(function(){box.innerHTML='<p class="lead">تعذّر تحميل فهرس البحث.</p>'});
