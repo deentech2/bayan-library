@@ -170,3 +170,30 @@ body{background:#fff;color:#111;font-size:12pt;line-height:1.85}
 .fn{color:#333}
 }
 .print-head,.print-foot{display:none}
+/* search results */
+.rcount{font-size:13px;color:var(--muted);margin:0 0 12px}
+.rescard{display:block;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:13px 15px;margin-bottom:10px;color:var(--ink);box-shadow:var(--shadow)}
+.rescard:hover{border-color:var(--brand)}
+.rescard b{font-family:var(--font-head);font-size:15.5px;color:var(--brand);display:block;margin-bottom:3px}
+.rmeta{display:block;font-size:12px;color:var(--muted);margin-bottom:6px}
+.rsnip{margin:0;font-size:14px;line-height:1.85;color:var(--ink)}
+mark.hl-q{background:#ffe680;color:#1e2329;border-radius:3px;padding:0 2px}
+[data-theme="dark"] mark.hl-q{background:#7a5f12;color:#fff6d6}
+/* selection -> favourite */
+.favfloat{position:fixed;inset-inline-start:50%;transform:translateX(-50%) translateY(20px);bottom:26px;z-index:70;border:0;border-radius:999px;background:var(--brand);color:#fff;font-family:inherit;font-size:14px;padding:11px 20px;box-shadow:0 8px 24px rgba(15,92,77,.35);opacity:0;pointer-events:none;transition:.18s}
+.favfloat.on{opacity:1;pointer-events:auto;transform:translateX(-50%) translateY(0)}
+/* auto scroll bar */
+.autobar{position:fixed;inset-inline:0;bottom:0;z-index:65;display:none;align-items:center;gap:12px;justify-content:center;background:var(--card);border-top:1px solid var(--line);padding:10px 16px;font-size:13px}
+.autobar.on{display:flex}
+.autobar input{width:min(320px,50vw)}
+.autobar b{color:var(--gold);min-width:18px;text-align:center}
+.autobar button{border:1px solid var(--line);background:var(--paper);color:var(--ink);border-radius:8px;width:30px;height:28px;cursor:pointer}
+/* favourites list */
+.fav{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px;margin-bottom:12px;box-shadow:var(--shadow)}
+.fav p{margin:0 0 8px;font-size:15px}
+.fav meta,.fav .fmeta{display:block;font-size:12px;color:var(--muted);margin-bottom:6px}
+.fav .fact{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.fav .fact a{font-size:13px}
+.fav .fact button{border:1px solid var(--line);background:var(--paper);color:var(--muted);border-radius:8px;padding:4px 10px;font-family:inherit;font-size:12px;cursor:pointer}
+
+.hsub{margin:-6px 0 18px;color:var(--muted);font-size:15px;line-height:1.75;font-weight:400;border-inline-start:3px solid var(--line);padding-inline-start:10px}
