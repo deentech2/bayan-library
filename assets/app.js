@@ -167,18 +167,45 @@ if(box){
     }).join('');
   }
   if(q){
+    var t0=(window.performance&&performance.now)?performance.now():Date.now();
     Promise.all([
       fetch('data/search-index.json').then(function(r){return r.json()}),
       fetch('data/titles.json').then(function(r){return r.json()}),
-      fetch('data/texts.json').then(function(r){return r.json()}).catch(function(){return {}})
+      fetch('data/texts.json').then(function(r){return r.json()}).catch(function(){return {}}),
+      fetch('data/search-fz.json').then(function(r){return r.json()}).catch(function(){return {}})
     ]).then(function(res){
-      var idx=res[0],titles=res[1],texts=res[2];
+      var idx=res[0],titles=res[1],texts=res[2],fzi=res[3];
       var terms=nrm(q).split(/\s+/).filter(function(w){return w.length>=2});
-      var score={},where={};
+      var score={},hitExact={},hits={},ti=0;
+      function addDoc(i,w,weight,term){score[i]=(score[i]||0)+weight;
+        if(term!==undefined){hits[i]=hits[i]||{};hits[i][term]=1}}
       terms.forEach(function(w){
+        var found=false;
+        var tix=ti++;
         idx.v.forEach(function(v,i){
           if(v.indexOf(w)===0){var arr=idx.p[i].split(' '),acc=0;
-            arr.forEach(function(d){acc+=parseInt(d,36);score[acc]=(score[acc]||0)+(v===w?4:2);where[acc]=1})}
+            arr.forEach(function(d){acc+=parseInt(d,36);addDoc(acc,v===w?4:2,tix)});
+            found=true}
+        });
+        hitExact[w]=found;
+      });
+      // fuzzy: only for words the exact pass could not place, and only on a small
+      // candidate set from the trigram index, so a misspelled query or an OCR-spelled
+      // word in the text still meets in the middle
+      var fuzzyUsed=[];
+      // fuzzy runs for a word the exact pass could not place, and also when the exact
+      // result set is thin, so a correctly spelled query still reaches an OCR-spelled
+      // occurrence in the text
+      var thin=Object.keys(score).length<12;
+      terms.forEach(function(w){
+        if(hitExact[w] && !thin) return;
+        var cand=fuzzyCandidates(w,fzi,idx.v);
+        if(!cand.length) return;
+        fuzzyUsed.push(w+'→'+cand[0].w);
+        var tix2=ti++;
+        cand.forEach(function(c){
+          var arr=idx.p[c.i].split(' '),acc=0;
+          arr.forEach(function(d){acc+=parseInt(d,36);addDoc(acc,c.d===0?3:c.d===1?1.6:0.8,tix2)});
         });
       });
       var phr=phraseRe(q);
@@ -187,11 +214,19 @@ if(box){
           var tx=texts[k]||''; phr.lastIndex=0;
           if(phr.test(tx)) score[k]+=60;
           var tt=(titles[k]||[])[1]||''; phr.lastIndex=0;
-          if(phr.test(tt)) score[k]+=40;          // a row that IS the phrase outranks one that merely contains it
+          if(phr.test(tt)) score[k]+=40;
         });
       }
+      // a chapter that answers every word of the query outranks one that answers a word
+      var need={};Object.keys(hits).forEach(function(k){need[k]=Object.keys(hits[k]).length});
+      var maxNeed=Math.max.apply(null,[1].concat(Object.keys(need).map(function(k){return need[k]})));
+      Object.keys(score).forEach(function(k){
+        if(maxNeed>1 && need[k]===maxNeed) score[k]+=5;
+      });
       var out=Object.keys(score).map(function(k){return {i:+k,s:score[k]}}).sort(function(a,b){return b.s-a.s}).slice(0,60);
+      var ms=Math.round(((window.performance&&performance.now)?performance.now():Date.now())-t0);
       if(!out.length){box.innerHTML='<p class="lead">لا نتائج عن «'+esc(q)+'».</p>';return}
+      document.body.setAttribute('data-search-ms',ms);   // measurement, not furniture
       box.innerHTML='<p class="rcount">'+out.length+' نتيجة عن «'+esc(q)+'»</p>'+out.map(function(o){
         var t=titles[o.i]||[], txt=(texts[o.i]||'');
         var sn=txt?snippet(txt,terms,phr):'';
@@ -200,9 +235,51 @@ if(box){
           +'<span class="rmeta">'+(t[5]?esc(t[5])+' · ':'')+'الباب '+esc(t[2]||'')+'</span>'
           +(sn?'<p class="rsnip">'+sn+'</p>':'')+'</a>';
       }).join('');
+      if(window.console&&console.log) console.log('[search] '+q+' → '+out.length+' results in '+ms+' ms', fuzzyUsed);
       var y=sessionStorage.getItem(skey);
       if(y) setTimeout(function(){window.scrollTo(0,+y)},60);
     }).catch(function(){box.innerHTML='<p class="lead">تعذّر تحميل فهرس البحث.</p>'});
+  }
+  function lev(a,b,max){
+    if(Math.abs(a.length-b.length)>max) return max+1;
+    var prev=new Array(b.length+1),cur=new Array(b.length+1),i,j;
+    for(j=0;j<=b.length;j++) prev[j]=j;
+    for(i=1;i<=a.length;i++){
+      cur[0]=i; var best=cur[0];
+      for(j=1;j<=b.length;j++){
+        cur[j]=Math.min(prev[j]+1,cur[j-1]+1,prev[j-1]+(a[i-1]===b[j-1]?0:1));
+        if(cur[j]<best) best=cur[j];
+      }
+      if(best>max) return max+1;
+      var tmp=prev; prev=cur; cur=tmp;
+    }
+    return prev[b.length];
+  }
+  function gramsOf(w){
+    var g=[],i;
+    if(w.length<=4){for(i=0;i<w.length-1;i++)g.push(w.substr(i,2))}
+    else{for(i=0;i<w.length-2;i++)g.push(w.substr(i,3))}
+    return g;
+  }
+  function fuzzyCandidates(w,fzi,vocab){
+    if(!fzi||!fzi.length) return [];
+    var gs=gramsOf(w), seen={}, shared={}, i, k;
+    for(i=0;i<gs.length;i++){
+      var enc=fzi[gs[i]]; if(!enc) continue;
+      var arr=enc.split(' '),acc=0;
+      for(k=0;k<arr.length;k++){acc+=parseInt(arr[k],36);shared[acc]=(shared[acc]||0)+1}
+    }
+    var maxd=w.length>=6?2:1;
+    var need=Math.max(1,Math.min(2,gs.length-1));
+    var cands=[];
+    Object.keys(shared).forEach(function(id){
+      if(shared[id]<need) return;
+      var v=vocab[id]; if(!v) return;
+      var d=lev(w,v,maxd);
+      if(d<=maxd) cands.push({i:+id,w:v,d:d,s:shared[id]});
+    });
+    cands.sort(function(a,b){return a.d-b.d||b.s-a.s});
+    return cands.slice(0,40);
   }
   var st=null;
   window.addEventListener('scroll',function(){clearTimeout(st);st=setTimeout(function(){sessionStorage.setItem(skey,window.scrollY)},200)},{passive:true});
