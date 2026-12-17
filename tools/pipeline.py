@@ -49,7 +49,7 @@ def merge(d):
     for c in chunks:
         for line in open(od+'/'+c):
             r=json.loads(line); pages.append(r)
-    for i,r in enumerate(pages,1): r['abs_page']=i
+    for i,r in enumerate(pages,1): r['abs_page']=i; r['page']=i
     json.dump(pages,open(d+'/pages_all.json','w'),ensure_ascii=False)
     return pages
 # ---------- stage 4: verse correction
@@ -191,12 +191,12 @@ def numbered(pages):
             m=NUM_LINE.match(ln)
             if not m: continue
             n=ai2int(m.group(1))
-            if n!=nxt: continue
+            if n not in (nxt,nxt+1): continue
             rest=m.group(2).strip()
             at_top = i<=2
             long_next = (i+1<len(lines) and len(lines[i+1].split())>=8)
-            if len(rest.split())>=3 and (at_top or long_next):
-                out.append((n,rest)); nxt+=1
+            if len(rest.split())>=1 and (at_top or long_next):
+                out.append((n,rest)); nxt=n+1
     return out
 def top_titles(pages):
     """Short standalone line at the top of a page that starts a new section.
@@ -223,6 +223,25 @@ def top_titles(pages):
             if continues and cand not in tagged: break
             out.append(cand); break
     return out
+def inline_questions(pages):
+    """Question headings that sit at the start of a paragraph rather than on their own line.
+    Either 'سؤال؟ body...' on one line, or a short question line followed by body."""
+    out=[]
+    for r in pages:
+        lines=[l.strip() for l in r['text'].split('\n') if l.strip()]
+        for i,ln in enumerate(lines):
+            if '؟' not in ln: continue
+            head,rest=ln.split('؟',1)
+            hw=head.split()
+            if not (2<=len(hw)<=14): continue
+            if head.startswith(('﴿','[')) or re.match(r'^[\u0660-\u0669\d]',head): continue
+            if NAME_PAT.search(head): continue
+            tail=rest.strip()
+            if len(tail)>=20:
+                out.append(re.sub(r'\s+',' ',head.strip()+'؟'))
+            elif not tail and i+1<len(lines) and len(lines[i+1].split())>=8:
+                out.append(re.sub(r'\s+',' ',head.strip()+'؟'))
+    return out
 def headings(pages):
     """Only headings that open a page (top 4 lines) and look like titles."""
     out=[]
@@ -239,6 +258,13 @@ def headings(pages):
     return out
 def short_title(t,maxw=6):
     t=re.sub(r'^[\u0660-\u0669\d]{1,3}\s*[-–.)]?\s*','',t).strip()
+    t=re.sub(r'\s*[;؛:،,]+\s*$','',t).strip()
+    if Q_OPEN.match(t) and ':' in t:
+        q=t.split(':',1)[1].strip()
+        if '؟' in q: q=q.split('؟')[0].strip()+'؟'
+        if len(q)>=8: return re.sub(r'\s+',' ',q)
+    if '؟' in t and len(t)<=110:
+        return re.sub(r'\s+',' ',t.split('؟')[0].strip()+'؟')
     if Q_OPEN.match(t):
         # question row: keep the question itself, drop the "س/ إذا قيل لك:" scaffolding
         if ':' in t:
@@ -271,7 +297,8 @@ def looks_like_title(t):
     t=t.strip()
     if not (4<=len(t)<=90): return False
     w=t.split()
-    if not (1<=len(w)<=12): return False
+    if not (1<=len(w)<=16): return False
+    if len(w)>12 and not t.strip().endswith('؟'): return False
     if len(w)==1 and (len(t)<4 or t.endswith(':')): return False
     if NAME_PAT.search(t): return False
     if w[0] in BAD_START: return False
@@ -286,7 +313,7 @@ Q_OPEN=re.compile(r'^\s*(س\s*/|س\s|سؤال|السؤال)')
 def refine_question(stream,li,title,maxlines=4):
     """If a row opens a question, take the question text up to ؟ (may span lines)."""
     if '؟' in title: return title
-    if not Q_OPEN.match(title) and re.search(r'[.:!]\s*$',title): return title
+    if not Q_OPEN.match(title): return title
     parts=[title]
     for k in range(1,maxlines):
         if li+k>=len(stream): break
@@ -317,13 +344,25 @@ def build_chapters(d,pages):
     if len(tt)>=3: cands.append(('page-top-titles',[(i+1,t) for i,t in enumerate(tt)]))
     hs=headings(pages)
     if len(hs)>=3: cands.append(('ocr-headings',[(i+1,t) for i,t in enumerate(hs)]))
+    # inline_questions() is not yet trusted: on 22267 it produced 21 candidates,
+    # many of them mid-paragraph question fragments. Keep it out of the running
+    # until it can tell a paragraph start from an OCR line break.
     ne=numbered(pages)
     if len(ne)>=3: cands.append(('numbered-headings',ne))
     best=None
     for src,entries in cands:
         entries=[(n,t) for n,t in entries if looks_like_title(t)]
         starts=_filter_starts(_map_starts(entries,offs,full,norm))
-        starts=[x for x in starts if stream[x[2]][0]>3] or starts
+        # front matter is dropped in make_book (thin leading chapter on an early page);
+        # do not drop every early-page start here, it removed real opening sections
+        joined=[]
+        for n,t,li in starts:
+            if t.endswith('؟') and li>0:
+                prev=stream[li-1][2]
+                if Q_OPEN.match(prev) and '؟' not in prev and len(prev)<120:
+                    t=re.sub(r'\s+',' ',prev.strip()+' '+t); li=li-1
+            joined.append((n,t,li))
+        starts=joined
         refined=[]
         for n,t,li in starts:
             nt=refine_question(stream,li,t)
@@ -364,6 +403,11 @@ def make_book(d,meta,starts,stream,src):
         for j in range(li,end):
             pg,_,txt=stream[j]
             if not txt or is_junk(txt): continue
+            if j==li:
+                tw=' '.join(title.split()[:6])
+                if tw and txt.startswith(tw):
+                    txt=txt[len(tw):].lstrip(' :،.-\u060c').strip()
+                    if not txt: continue
             pageset.add(pg)
             if re.match(r'^\([\u0660-\u0669]{1,2}\)',txt): flush(); fns.append(verse_html(txt)); continue
             buf.append(txt)
