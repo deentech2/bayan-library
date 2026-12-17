@@ -218,8 +218,13 @@ if(art){
   var qq=new URLSearchParams(location.search).get('q');
   if(qq){
     var terms=nrm(qq).split(/\s+/).filter(function(w){return w.length>=2});
-    var walker=document.createTreeWalker(art.querySelector('.abody')||art,NodeFilter.SHOW_TEXT,null);
-    var nodes=[];while(walker.nextNode())nodes.push(walker.currentNode);
+    var roots=[art.querySelector('h1'),art.querySelector('.hsub'),art.querySelector('.abody')].filter(Boolean);
+    if(!roots.length) roots=[art];
+    var nodes=[];
+    roots.forEach(function(root){
+      var walker=document.createTreeWalker(root,NodeFilter.SHOW_TEXT,null);
+      while(walker.nextNode())nodes.push(walker.currentNode);
+    });
     var first=null;
     nodes.forEach(function(node){
       var raw=node.nodeValue;
