@@ -24,10 +24,32 @@ def one_unit(d,st,pdf,pages):
         for s in range(0,len(files),CH):
             marker=od+f'/chunk_{s:04d}.jsonl'
             if os.path.exists(marker) and os.path.getsize(marker)>0: continue
-            cmd=[P.VENV]+[d+'/pages/'+f for f in files[s:s+CH]]+['--page','-o',od+f'/o_{s:04d}']
+            chunk=files[s:s+CH]
+            cmd=[P.VENV]+[d+'/pages/'+f for f in chunk]+['--page','-o',od+f'/o_{s:04d}']
             P.run(cmd,timeout=600)
             src=od+f'/o_{s:04d}/book.jsonl'
-            if os.path.exists(src): os.replace(src,marker)
+            if os.path.exists(src):
+                os.replace(src,marker); return True
+            # ---- per-page retry with downscaling (OOM guard) ----
+            import shutil
+            from PIL import Image
+            lines=[]
+            for f in chunk:
+                got=None
+                for scale in (1.0,0.6,0.4):
+                    tmp='/tmp/_pg.png'
+                    if scale<1.0:
+                        im=Image.open(d+'/pages/'+f)
+                        im.resize((int(im.width*scale),int(im.height*scale)),Image.LANCZOS).save(tmp)
+                        inp=tmp
+                    else: inp=d+'/pages/'+f
+                    r=P.run([P.VENV,inp,'--page','-o','/tmp/_one'],timeout=600)
+                    if os.path.exists('/tmp/_one/book.jsonl'):
+                        got=open('/tmp/_one/book.jsonl').read(); shutil.rmtree('/tmp/_one',ignore_errors=True); break
+                    shutil.rmtree('/tmp/_one',ignore_errors=True)
+                if got: lines.append(got.rstrip('\n'))
+                else: lines.append(json.dumps({'page':0,'text':'','parts':{}}))
+            open(marker,'w').write('\n'.join(lines)+'\n')
             return True
         st['stage']='merge'; return True
     if stage=='merge':

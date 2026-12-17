@@ -198,6 +198,23 @@ def numbered(pages):
             if len(rest.split())>=3 and (at_top or long_next):
                 out.append((n,rest)); nxt+=1
     return out
+def top_titles(pages):
+    """Short standalone line at the top of a page, followed by a longer paragraph."""
+    out=[]
+    for r in pages:
+        lines=[l.strip() for l in r['text'].split('\n') if l.strip()]
+        if len(lines)<3: continue
+        for i in (0,1):
+            if i>=len(lines): break
+            cand=lines[i]
+            if not (6<=len(cand)<=58): continue
+            if cand.startswith(('﴿','[')) or re.match(r'^[\u0660-\u0669\d]',cand): continue
+            if re.search(r'[.؟!،]\s*$',cand): continue
+            nxt=lines[i+1] if i+1<len(lines) else ''
+            if len(nxt.split())<7: continue
+            out.append(re.sub(r'\s+',' ',cand))
+            break
+    return out
 def headings(pages):
     """Only headings that open a page (top 4 lines) and look like titles."""
     out=[]
@@ -245,6 +262,8 @@ def build_chapters(d,pages):
     cands=[]
     pe=printed_index(pages)
     if len(pe)>=3: cands.append(('printed-index',[(i+1,t) for i,t in enumerate(pe)]))
+    tt=top_titles(pages)
+    if len(tt)>=3: cands.append(('page-top-titles',[(i+1,t) for i,t in enumerate(tt)]))
     hs=headings(pages)
     if len(hs)>=3: cands.append(('ocr-headings',[(i+1,t) for i,t in enumerate(hs)]))
     ne=numbered(pages)
