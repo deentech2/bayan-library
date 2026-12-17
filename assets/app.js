@@ -112,10 +112,17 @@ function nrm(s){return (s||'').replace(HAR,'').replace(/[أإآٱ]/g,'ا').repla
 function esc(s){return s.replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
 function cls(ch){
   var A='[أإآٱا]',Y='[يى]',H='[ةه]',W='[ؤو]',I='[ئي]';
-  var m={'ا':A,'أ':A,'إ':A,'آ':A,'ٱ':A,'ي':Y,'ى':Y,'ة':H,'ه':H,'ؤ':W,'ئ':I,'ء':'[ء]'};
+  var m={'ا':A,'أ':A,'إ':A,'آ':A,'ٱ':A,'ي':Y,'ى':Y,'ة':H,'ه':H,'ؤ':W,'و':'[ؤو]','ئ':I,'ء':'[ء]'};
   return m[ch]||ch.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
 }
 function rx(term){return new RegExp(term.split('').map(cls).join('[\\u064B-\\u0652\\u0670\\u0640]*'),'g')}
+function phraseRe(raw){
+  var w=(raw||'').trim().split(/\s+/).filter(function(x){return x.length});
+  if(w.length<2) return null;
+  var body=w.map(function(x){return x.split('').map(cls).join('[\\u064B-\\u0652\\u0670\\u0640]*')})
+            .join('[\\s\\u064B-\\u0652\\u0670\\u0640\\u06D6-\\u06ED]+');
+  return new RegExp(body,'g');
+}
 function toast2(m){var t=document.createElement('div');t.className='toast';t.textContent=m;document.body.appendChild(t);requestAnimationFrame(function(){t.classList.add('on')});setTimeout(function(){t.classList.remove('on');setTimeout(function(){t.remove()},250)},1800)}
 
 /* ---------- search page ---------- */
@@ -125,21 +132,39 @@ if(box){
   var q=(new URLSearchParams(location.search).get('q')||'').trim();
   var inp=document.getElementById('sq'); if(inp) inp.value=q;
   var skey='search:'+q;
-  function snippet(text,terms){
+  function snippet(text,terms,phr){
     var best=-1,blen=0;
-    terms.forEach(function(t){
-      var r=rx(t); r.lastIndex=0; var m=r.exec(text);
-      if(m&&(best<0||m.index<best)){best=m.index;blen=m[0].length}
-    });
+    if(phr){phr.lastIndex=0;var pm=phr.exec(text);if(pm){best=pm.index;blen=pm[0].length}}
+    if(best<0){
+      terms.forEach(function(t){
+        var r=rx(t); r.lastIndex=0; var m=r.exec(text);
+        if(m&&(best<0||m.index<best)){best=m.index;blen=m[0].length}
+      });
+    }
     if(best<0) return esc(text.slice(0,180))+(text.length>180?'…':'');
     var start=Math.max(0,best-80), end=Math.min(text.length,best+blen+160);
-    var raw=text.slice(start,end), out=esc(raw);
-    terms.forEach(function(t){
-      if(t.length<2)return;
-      var r=rx(t);
-      out=out.replace(r,function(mm){return '<mark class="hl-q">'+mm+'</mark>'});
-    });
-    return (start>0?'…':'')+out+(end<text.length?'…':'');
+    return (start>0?'…':'')+hl(text.slice(start,end),terms,phr)+(end<text.length?'…':'');
+  }
+  function hl(raw,terms,phr){
+    var parts=[],last=0,m;
+    if(phr){phr.lastIndex=0;
+      while((m=phr.exec(raw))!==null){
+        if(m.index>last) parts.push({t:raw.slice(last,m.index),p:false});
+        parts.push({t:m[0],p:true}); last=m.index+m[0].length;
+        if(m.index===phr.lastIndex) phr.lastIndex++;
+      }
+    }
+    if(last<raw.length) parts.push({t:raw.slice(last),p:false});
+    if(!parts.length) parts.push({t:raw,p:false});
+    return parts.map(function(x){
+      if(x.p) return '<mark class="hl-q">'+esc(x.t)+'</mark>';
+      var s2=esc(x.t);
+      terms.forEach(function(t){
+        if(t.length<2)return;
+        s2=s2.replace(rx(t),function(mm){return '<mark class="hl-q">'+mm+'</mark>'});
+      });
+      return s2;
+    }).join('');
   }
   if(q){
     Promise.all([
@@ -156,11 +181,20 @@ if(box){
             arr.forEach(function(d){acc+=parseInt(d,36);score[acc]=(score[acc]||0)+(v===w?4:2);where[acc]=1})}
         });
       });
+      var phr=phraseRe(q);
+      if(phr){
+        Object.keys(score).forEach(function(k){
+          var tx=texts[k]||''; phr.lastIndex=0;
+          if(phr.test(tx)) score[k]+=60;
+          var tt=(titles[k]||[])[1]||''; phr.lastIndex=0;
+          if(phr.test(tt)) score[k]+=40;          // a row that IS the phrase outranks one that merely contains it
+        });
+      }
       var out=Object.keys(score).map(function(k){return {i:+k,s:score[k]}}).sort(function(a,b){return b.s-a.s}).slice(0,60);
       if(!out.length){box.innerHTML='<p class="lead">لا نتائج عن «'+esc(q)+'».</p>';return}
       box.innerHTML='<p class="rcount">'+out.length+' نتيجة عن «'+esc(q)+'»</p>'+out.map(function(o){
         var t=titles[o.i]||[], txt=(texts[o.i]||'');
-        var sn=txt?snippet(txt,terms):'';
+        var sn=txt?snippet(txt,terms,phr):'';
         return '<a class="rescard" href="books/'+t[0]+'.html?q='+encodeURIComponent(q)+'">'
           +'<b>'+esc(t[1]||'')+'</b>'
           +'<span class="rmeta">'+(t[5]?esc(t[5])+' · ':'')+'الباب '+esc(t[2]||'')+'</span>'
@@ -193,7 +227,9 @@ if(art){
       terms.forEach(function(t){ var r=rx(t); r.lastIndex=0; if(r.test(raw)) hit=true });
       if(!hit)return;
       var frag=document.createDocumentFragment(), i=0;
-      var re=new RegExp('('+terms.map(function(t){return t.split('').map(cls).join('[\\u064B-\\u0652\\u0670\\u0640]*')}).join('|')+')','g');
+      var pre=(terms.length>1)?terms.map(function(t){return t.split('').map(cls).join('[\\u064B-\\u0652\\u0670\\u0640]*')}).join('[\\s\\u064B-\\u0652\\u0670\\u0640]+'):null;
+      var alts=(pre?[pre]:[]).concat(terms.map(function(t){return t.split('').map(cls).join('[\\u064B-\\u0652\\u0670\\u0640]*')}));
+      var re=new RegExp('('+alts.join('|')+')','g');
       var m,last=0;
       while((m=re.exec(raw))!==null){
         frag.appendChild(document.createTextNode(raw.slice(last,m.index)));
