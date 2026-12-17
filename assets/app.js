@@ -156,12 +156,13 @@ function phraseRe(raw){
       var arr=enc.split(' '),acc=0;
       for(k=0;k<arr.length;k++){acc+=parseInt(arr[k],36);shared[acc]=(shared[acc]||0)+1}
     }
-    var maxd=w.length>=6?2:1;
+    var maxd=w.length<=3?0:(w.length<=5?1:2);   // short words are too easy to confuse
     var need=Math.max(1,Math.min(2,gs.length-1));
     var cands=[];
     Object.keys(shared).forEach(function(id){
       if(shared[id]<need) return;
       var v=vocab[id]; if(!v) return;
+      if(maxd>0 && v.substr(0,2)!==w.substr(0,2)) return;   // OCR rarely changes the opening letters
       var d=lev(w,v,maxd);
       if(d<=maxd) cands.push({i:+id,w:v,d:d,s:shared[id]});
     });
@@ -274,14 +275,25 @@ if(box){
       if(!out.length){box.innerHTML='<p class="lead">لا نتائج عن «'+esc(q)+'».</p>';return}
       document.body.setAttribute('data-search-ms',ms);   // measurement, not furniture
       document.body.setAttribute('data-search-load-ms',Math.round(((window.performance&&performance.now)?performance.now():Date.now())-tFetch));
-      box.innerHTML='<p class="rcount">'+out.length+' نتيجة عن «'+esc(q)+'»</p>'+out.map(function(o){
+      var shown=out.slice(0,20), rest=out.slice(20);
+      box.innerHTML='<p class="rcount">'+out.length+' نتيجة عن «'+esc(q)+'»</p>'+shown.map(function(o){
         var t=titles[o.i]||[], txt=(texts[o.i]||'');
         var sn=txt?snippet(txt,terms,phr):'';
         return '<a class="rescard" href="books/'+t[0]+'.html?q='+encodeURIComponent(q)+'">'
           +'<b>'+esc(t[1]||'')+'</b>'
           +'<span class="rmeta">'+(t[5]?esc(t[5])+' · ':'')+'الباب '+esc(t[2]||'')+'</span>'
           +(sn?'<p class="rsnip">'+sn+'</p>':'')+'</a>';
-      }).join('');
+      }).join('')+(rest.length?'<button id="moreRes" class="btn">المزيد ('+rest.length+')</button><div id="moreBox"></div>':'');
+      var mb=document.getElementById('moreRes');
+      if(mb) mb.addEventListener('click',function(){
+        document.getElementById('moreBox').innerHTML=rest.map(function(o){
+          var t=titles[o.i]||[];
+          return '<a class="rescard" href="books/'+t[0]+'.html?q='+encodeURIComponent(q)+'">'
+            +'<b>'+esc(t[1]||'')+'</b>'
+            +'<span class="rmeta">'+(t[5]?esc(t[5])+' · ':'')+'الباب '+esc(t[2]||'')+'</span></a>';
+        }).join('');
+        mb.parentNode.removeChild(mb);
+      });
       if(window.console&&console.log) console.log('[search] '+q+' → '+out.length+' results in '+ms+' ms', fuzzyUsed);
       // snippets need the chapter text; fetch it after the results are on screen
       fetch('data/texts.json').then(function(r){return r.json()}).then(function(tx){
