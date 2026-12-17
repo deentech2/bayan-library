@@ -256,15 +256,18 @@ def headings(pages):
             if idx is None or idx>3: continue
             out.append(h)
     return out
-def short_title(t,maxw=6):
+def short_title(t,maxw=10):
     t=re.sub(r'^[\u0660-\u0669\d]{1,3}\s*[-–.)]?\s*','',t).strip()
     t=re.sub(r'\s*[;؛:،,]+\s*$','',t).strip()
+    t=re.sub(r'^[-–—•.\s]+','',t).strip()
     if Q_OPEN.match(t) and ':' in t:
         q=t.split(':',1)[1].strip()
         if '؟' in q: q=q.split('؟')[0].strip()+'؟'
         if len(q)>=8: return re.sub(r'\s+',' ',q)
-    if '؟' in t and len(t)<=110:
-        return re.sub(r'\s+',' ',t.split('؟')[0].strip()+'؟')
+    if '؟' in t and len(t)<=140:
+        # keep every question in the row, through the last ؟
+        head=t[:t.rfind('؟')]
+        return re.sub(r'\s+',' ',head.strip()+'؟')
     if Q_OPEN.match(t):
         # question row: keep the question itself, drop the "س/ إذا قيل لك:" scaffolding
         if ':' in t:
@@ -277,7 +280,9 @@ def short_title(t,maxw=6):
                 q=q.replace(scaf,'')
             q=q.strip(' :/،')+'؟'
             if len(q)>=8: return q
-    m=re.match(r'^(.{10,60}?)[:،]',t)
+    if t.endswith(':'):
+        return re.sub(r'\s+',' ',t.rstrip(':').strip())
+    m=re.match(r'^(.{10,90}?)[:،]',t)
     if m: return m.group(1).strip()
     for sep in [' فهو ',' بل ',' وهي ',' وهو ',' حتى ',' لأن ',' كذا ']:
         i=t.find(sep)
@@ -291,6 +296,7 @@ def _map_starts(entries,offs,full,norm):
         if li is None: continue
         starts.append((n,title,li)); cursor=offs[li][1]+1
     return starts
+VOC_PAT=re.compile(r'^\s*(أيها|أيتها|يا\s|يا أيها|يا أيتها|أخي\s|أختي\s|أخي الكريم|أختي الكريمة)')
 NAME_PAT=re.compile(r'(\bبن\b|\bابن\b|الدكتور|الأستاذ|تأليف|إعداد|جمعية|دار الإسلام|حقوق|الطبعة|ISBN|ردمك|الناشر)')
 BAD_START=set('يكون يكونُ وهي وهو ثم وقد وإذا فإذا قال وقال أما لكن بل حيث بينما'.split())
 def looks_like_title(t):
@@ -301,6 +307,7 @@ def looks_like_title(t):
     if len(w)>12 and not t.strip().endswith('؟'): return False
     if len(w)==1 and (len(t)<4 or t.endswith(':')): return False
     if NAME_PAT.search(t): return False
+    if VOC_PAT.match(t): return False
     if w[0] in BAD_START: return False
     if re.search(r'[﴿﴾\[\]]',t): return False
     if re.search(r'\([^)]*[\u0621-\u064a][^)]*\)',t): return False
@@ -308,6 +315,9 @@ def looks_like_title(t):
     if re.fullmatch(r'[\u0660-\u0669\d\s.:\-]+',t): return False
     if len(w)==1 and t.endswith(':'): return False
     if t.count('،')>=3: return False
+    if t.endswith('.'): return False                      # a sentence, not a heading
+    if len(w)>=2 and re.search(r'[ِ]$',w[0]) and not t.endswith('؟'): return False  # genitive start = continuation
+    if re.match(r'^الخطوة\s',t): return False
     return True
 Q_OPEN=re.compile(r'^\s*(س\s*/|س\s|سؤال|السؤال)')
 def refine_question(stream,li,title,maxlines=4):
@@ -323,6 +333,33 @@ def refine_question(stream,li,title,maxlines=4):
             q=joined.split('؟')[0].strip()+'؟'
             return re.sub(r'\s+',' ',q)
     return None
+STOP_END=set('على في من عن إلى الي مع أو ثم أن التي الذي الذين ما لا نحو حول دون قبل بعد'.split())
+def join_wrapped(stream,li,title,maxextra=1):
+    """A heading that ends on a word which cannot end a phrase (preposition, conjunction,
+    relative pronoun) has been wrapped by OCR: take the next line. Nothing else joins."""
+    if re.search(r'[.؟!:؛;﴾]\s*$',title): return title
+    w=title.split()
+    if not w: return title
+    last=re.sub(r'[\u064b-\u0652]','',w[-1]).strip('.,:;')
+    strong = last in STOP_END
+    if not strong:
+        # a very short next line that ends the phrase is the rest of a wrapped heading
+        if li+1>=len(stream): return title
+        nxt=stream[li+1][2].strip()
+        if not re.search(r'[\u0621-\u064a]',nxt): return title   # punctuation-only line
+        nw=nxt.split()
+        if not (1<=len(nw)<=4) or not re.search(r'[.:؟!]\s*$',nxt): return title
+        bare={re.sub(r'[\u064b-\u0652]','',x).strip('.,:;') for x in w}
+        if any(re.sub(r'[\u064b-\u0652]','',x).strip('.,:;') in bare for x in nw): return title
+    out=title
+    for k in range(1,maxextra+1):
+        if li+k>=len(stream): break
+        nxt=stream[li+k][2].strip()
+        if not nxt: continue
+        out=(out+' '+nxt).strip()
+        if re.search(r'[.؟!:؛;﴾]\s*$',out): break
+        if len(out)>110: break
+    return re.sub(r'\s+',' ',out)
 def _filter_starts(starts):
     keep=[]
     for i,(n,t,li) in enumerate(starts):
@@ -334,6 +371,30 @@ def _plausible(starts,total_lines):
     if not gaps: return False
     if max(gaps)/max(1,total_lines)>0.45: return False
     return sum(1 for g in gaps if g>=3)>=len(gaps)*0.6
+def _promote_internal(starts,stream,pages,offs,full,norm,min_lines=40):
+    """A long chapter can still carry headings the OCR tagged. Promote them to chapters."""
+    if not starts: return starts
+    known={re.sub(r'\s+',' ',t).strip()[:18] for _,t,_ in starts}
+    extra=[]
+    for k,(n,t,li) in enumerate(starts):
+        end=starts[k+1][2] if k+1<len(starts) else len(stream)
+        if end-li<min_lines: continue
+        pgs=sorted({stream[j][0] for j in range(li,end)})
+        for pg in pgs[1:]:
+            if not (1<=pg<=len(pages)): continue
+            lines=[l.strip() for l in pages[pg-1]['text'].split('\n') if l.strip()]
+            for h in (pages[pg-1].get('parts',{}).get('headings') or []):
+                h=re.sub(r'\s+',' ',h).strip()
+                key=h[:18]
+                if key in known or len(h)<8 or len(h.split())>12: continue
+                if not looks_like_title(h): continue
+                if not any(re.sub(r'\s+',' ',l).strip()[:18]==h[:18] for l in lines): continue  # a line of its own
+                j=find_line(offs,full,norm,h,li)
+                if j is not None and li+2<j<end-2:
+                    extra.append((0,h,j)); known.add(key)
+    if not extra: return starts
+    allst=sorted(starts+extra,key=lambda x:x[2])
+    return [(i+1,t,li) for i,(_,t,li) in enumerate(allst)]
 def build_chapters(d,pages):
     stream,offs,full,norm=norm_stream(pages)
     total=len(stream)
@@ -353,6 +414,7 @@ def build_chapters(d,pages):
     for src,entries in cands:
         entries=[(n,t) for n,t in entries if looks_like_title(t)]
         starts=_filter_starts(_map_starts(entries,offs,full,norm))
+        starts=[(n,join_wrapped(stream,li,t),li) for n,t,li in starts]
         # front matter is dropped in make_book (thin leading chapter on an early page);
         # do not drop every early-page start here, it removed real opening sections
         joined=[]
@@ -369,12 +431,12 @@ def build_chapters(d,pages):
             if nt: refined.append((n,nt,li))
         if refined: starts=refined
         info={'source':src,'count':len(starts),'declared':len(entries)}
-        if _plausible(starts,total):
-            return (starts,stream,src),info
-        if best is None or len(starts)>len(best[0]):
+        if src=='printed-index' and len(starts)>=3:
+            return (starts,stream,src),info   # the book's own index wins whenever it maps
+        if _plausible(starts,total) and (best is None or len(starts)>len(best[0])):
             best=(starts,info)
     if best and len(best[0])>=3:
-        return (best[0],stream,cands[0][0]),best[1]
+        return (best[0],stream,best[1]['source']),best[1]
     return None,{'source':(cands[0][0] if cands else 'none'),'count':len(best[0]) if best else 0}
 def make_book(d,meta,starts,stream,src):
     JUNK=re.compile(r'^(ال[ِْ]?[يى]?ل?ا?ل?ه?[هةِْ]{0,4}|قَنبه)$')

@@ -2,7 +2,7 @@
 """Validate a built book's TOC: person names, topicless fragments, numbering gaps."""
 import json,sys,re
 sys.path.insert(0,'/downloads/tools')
-from pipeline import NAME_PAT, looks_like_title
+from pipeline import NAME_PAT, VOC_PAT, looks_like_title
 b=json.load(open(f'/downloads/work/{sys.argv[1]}/book.json'))
 ch=b['chapters']; problems=[]
 nums=[c['n'] for c in ch]
@@ -11,6 +11,7 @@ for c in ch:
     t=c.get('short') or c['title']
     if NAME_PAT.search(t): problems.append(f'name-like row {c["n"]}: {t[:40]}')
     if not looks_like_title(t): problems.append(f'fragment row {c["n"]}: {t[:40]}')
+    if VOC_PAT.match(t): problems.append(f'vocative row {c["n"]}: {t[:40]}')
 # near-duplicate titles (same entry repeated) 
 from difflib import SequenceMatcher
 seen={}

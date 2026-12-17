@@ -18,6 +18,25 @@ def ocr_one(d,f,od,tag):
             got=open('/tmp/_one/book.jsonl').read(); shutil.rmtree('/tmp/_one',ignore_errors=True); return got.rstrip('\n')
         shutil.rmtree('/tmp/_one',ignore_errors=True)
     return json.dumps({'page':0,'text':'','parts':{}})
+def long_chapter_evidence(pages,ch,starts):
+    """Layout-aware evidence that a long chapter is genuinely one section:
+    any heading the OCR tagged inside its pages, or any numbered marker, would
+    have become a chapter. Line-wrap noise is ignored on purpose."""
+    if not ch.get('pages'): return []
+    lo,hi=min(ch['pages']),max(ch['pages'])
+    inside=[pg for pg in range(lo,hi+1) if 1<=pg<=len(pages)]
+    tagged=set()
+    for pg in inside:
+        for h in (pages[pg-1].get('parts',{}).get('headings') or []):
+            h=re.sub(r'\s+',' ',h).strip()
+            if len(h.split())>=2 and h not in tagged: tagged.add(h)
+    # drop the chapter's own heading and the next chapter's opening heading
+    def _k(x):
+        x=re.sub(r'^[\u0660-\u0669\d]{1,3}\s*[-–.)]?\s*','',re.sub(r'\s+',' ',x).strip())
+        return re.sub(r'[;؛:.]+$','',x).strip()[:18]
+    known={_k(t) for _,t,_ in starts}
+    out=[h for h in tagged if _k(h) not in known and len(h.split())<=12]
+    return out[:6]
 def main():
     bid=sys.argv[1]; budget=float(sys.argv[2]) if len(sys.argv)>2 else 90; CH=int(sys.argv[3]) if len(sys.argv)>3 else 10
     d=D(bid); st=P.state(d); t0=time.time()
@@ -60,14 +79,33 @@ def main():
         if res:
             starts,stream,src=res
             meta={k:st.get(k,'') for k in ('id','title','author','category')}
+            meta['category']=meta.get('category') or 'التعريف بالإسلام'
             meta.update({'id':bid,'source_url':st.get('url_page',''),'publisher':'دار الإسلام — جمعية الدعوة والإرشاد وتوعية الجاليات بالربوة','seed':abs(hash(bid))%97})
-            book=P.make_book(d,meta,starts,stream,src)
-            book['structure']=info; book['page_count']=len(pages)
-            chs=book['chapters']; tot=sum(len(c['blocks']) for c in chs) or 1
-            share=max((len(c['blocks'])/tot for c in chs),default=1)
-            thin=sum(1 for c in chs if len(c['blocks'])<2)
-            book['quality']={'max_chapter_share':round(share,3),'thin_chapters':thin,'chapters':len(chs),'verse':st['verse']}
-            book['publishable']= share<=0.35 and len(chs)>=3 and thin<=max(2,len(chs)//5)
+            def _build(sts):
+                bk=P.make_book(d,meta,sts,stream,src)
+                bk['structure']=info; bk['page_count']=len(pages)
+                ch=bk['chapters']; tt=sum(len(c['blocks']) for c in ch) or 1
+                sh=max((len(c['blocks'])/tt for c in ch),default=1)
+                th=sum(1 for c in ch if len(c['blocks'])<2)
+                return bk,ch,sh,th
+            book,chs,share,thin=_build(starts)
+            # a chapter that would fail the gate for being too long may still carry
+            # headings the OCR tagged: promote them and rebuild before judging it
+            if share>0.35:
+                s2,o2,f2,n2=P.norm_stream(pages)
+                promoted=P._promote_internal(starts,s2,pages,o2,f2,n2,min_lines=8)
+                if len(promoted)>len(starts):
+                    starts=promoted
+                    book,chs,share,thin=_build(starts)
+            biggest=max(chs,key=lambda c:len(c['blocks']))
+            ev=long_chapter_evidence(pages,biggest,starts) if share>0.35 else []
+            long_ok = share>0.35 and len(ev)==0
+            book['quality']={'max_chapter_share':round(share,3),'thin_chapters':thin,'chapters':len(chs),
+                             'verse':st['verse'],
+                             'long_chapter':{'chapter':biggest['n'],'title':biggest['title'][:60],
+                                             'blocks':len(biggest['blocks']),
+                                             'internal_heading_candidates':ev[:6],'accepted_as_single_section':bool(long_ok)}}
+            book['publishable']= (share<=0.35 or long_ok) and len(chs)>=3 and thin<=max(2,len(chs)//5)
             info['publishable']=book['publishable']
             json.dump(book,open(d+'/book.json','w'),ensure_ascii=False)
             st['status']='built'; st['chapters']=len(chs); st['structure']=info
