@@ -169,7 +169,8 @@ function phraseRe(raw){
     cands.sort(function(a,b){return a.d-b.d||b.s-a.s});
     return cands.slice(0,40);
   }
-function searchRun(q, idx, titles, texts, fzi){
+function searchRun(q, idx, titles, texts, fzi, tidx){
+  tidx=tidx||{};
   var t0=(typeof performance!=='undefined'&&performance.now)?performance.now():Date.now();
   texts=texts||{};
   var terms=nrm(q).split(/\s+/).filter(function(w){return w.length>=2});
@@ -196,6 +197,18 @@ function searchRun(q, idx, titles, texts, fzi){
       arr.forEach(function(d){acc+=parseInt(d,36);addDoc(acc,c.w,c.d===0?3:c.d===1?1.6:0.8,tix2)});
     });
   });
+  // words that appear in a chapter title or in the book's own title carry more weight
+  // than the same words buried in the body, so a book name finds that book first
+  function docsFor(map,w){
+    if(!map||!map[w]) return [];
+    var out=[],acc=0,arr=map[w].split(' ');
+    for(var i=0;i<arr.length;i++){acc+=parseInt(arr[i],36);out.push(acc)}
+    return out;
+  }
+  terms.forEach(function(w){
+    docsFor(tidx.ct,w).forEach(function(i){ if(score[i]) score[i]+=8 });
+    docsFor(tidx.bt,w).forEach(function(i){ if(score[i]) score[i]+=6 });
+  });
   var phr=phraseRe(q);
   if(phr){
     Object.keys(score).forEach(function(k){
@@ -203,6 +216,8 @@ function searchRun(q, idx, titles, texts, fzi){
       if(phr.test(tx)) score[k]+=60;
       var tt=(titles[k]||[])[1]||''; phr.lastIndex=0;
       if(phr.test(tt)) score[k]+=40;
+      var bt=(titles[k]||[])[5]||''; phr.lastIndex=0;
+      if(phr.test(bt)) score[k]+=220;         // the query is the book's own name: that book wins
     });
   }
   var corrected=[];
@@ -213,7 +228,8 @@ function searchRun(q, idx, titles, texts, fzi){
   });
   var need={};Object.keys(hits).forEach(function(k){need[k]=Object.keys(hits[k]).length});
   var maxNeed=Math.max.apply(null,[1].concat(Object.keys(need).map(function(k){return need[k]})));
-  Object.keys(score).forEach(function(k){ if(maxNeed>1 && need[k]===maxNeed) score[k]+=5; });
+  // covering every query word beats any title bonus for covering one of them
+  Object.keys(score).forEach(function(k){ if(maxNeed>1 && need[k]===maxNeed) score[k]+=80*(need[k]-1); });
   var out=Object.keys(score).map(function(k){return {i:+k,s:score[k]}}).sort(function(a,b){return b.s-a.s}).slice(0,60);
   var ms=Math.round(((typeof performance!=='undefined'&&performance.now)?performance.now():Date.now())-t0);
   return {out:out,ms:ms,fuzzyUsed:fuzzyUsed,terms:terms,phr:phr,score:score,hits:hits,need:need,maxNeed:maxNeed};
@@ -270,10 +286,11 @@ if(box){
     Promise.all([
       fetch('data/search-index.json').then(function(r){return r.json()}),
       fetch('data/titles.json').then(function(r){return r.json()}),
-      fetch('data/search-fz.json').then(function(r){return r.json()}).catch(function(){return {}})
+      fetch('data/search-fz.json').then(function(r){return r.json()}).catch(function(){return {}}),
+      fetch('data/search-titles.json').then(function(r){return r.json()}).catch(function(){return {}})
     ]).then(function(res){
-      var idx=res[0],titles=res[1],fzi=res[2],texts={};
-      var R=searchRun(q,idx,titles,texts,fzi);
+      var idx=res[0],titles=res[1],fzi=res[2],tidx=res[3],texts={};
+      var R=searchRun(q,idx,titles,texts,fzi,tidx);
       var out=R.out, fuzzyUsed=R.fuzzyUsed, terms=R.terms, phr=R.phr;
       var ms=R.ms;
       document.body.setAttribute('data-search-ready','1');
