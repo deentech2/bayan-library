@@ -261,6 +261,10 @@ if(box){
     }).join('');
   }
   if(q){
+    // never leave the result area blank while the index loads: a cold first paint
+    // must not look like "no results"
+    box.innerHTML='<p class="lead" id="sloading">جارٍ البحث…</p>';
+    document.body.setAttribute('data-search-ready','0');
     var t0=(window.performance&&performance.now)?performance.now():Date.now();
     var tFetch=(window.performance&&performance.now)?performance.now():Date.now();
     Promise.all([
@@ -272,6 +276,7 @@ if(box){
       var R=searchRun(q,idx,titles,texts,fzi);
       var out=R.out, fuzzyUsed=R.fuzzyUsed, terms=R.terms, phr=R.phr;
       var ms=R.ms;
+      document.body.setAttribute('data-search-ready','1');
       if(!out.length){box.innerHTML='<p class="lead">لا نتائج عن «'+esc(q)+'».</p>';return}
       document.body.setAttribute('data-search-ms',ms);   // measurement, not furniture
       document.body.setAttribute('data-search-load-ms',Math.round(((window.performance&&performance.now)?performance.now():Date.now())-tFetch));
@@ -310,7 +315,12 @@ if(box){
       }).catch(function(){});
       var y=sessionStorage.getItem(skey);
       if(y) setTimeout(function(){window.scrollTo(0,+y)},60);
-    }).catch(function(){box.innerHTML='<p class="lead">تعذّر تحميل فهرس البحث.</p>'});
+    }).catch(function(){
+      document.body.setAttribute('data-search-ready','error');
+      box.innerHTML='<p class="lead">تعذّر تحميل فهرس البحث. <button id="sretry" class="btn">إعادة المحاولة</button></p>';
+      var rb=document.getElementById('sretry');
+      if(rb) rb.addEventListener('click',function(){location.reload()});
+    });
   }
   var st=null;
   window.addEventListener('scroll',function(){clearTimeout(st);st=setTimeout(function(){sessionStorage.setItem(skey,window.scrollY)},200)},{passive:true});
