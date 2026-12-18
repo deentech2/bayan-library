@@ -230,7 +230,30 @@ function searchRun(q, idx, titles, texts, fzi, tidx){
   var maxNeed=Math.max.apply(null,[1].concat(Object.keys(need).map(function(k){return need[k]})));
   // covering every query word beats any title bonus for covering one of them
   Object.keys(score).forEach(function(k){ if(maxNeed>1 && need[k]===maxNeed) score[k]+=80*(need[k]-1); });
-  var out=Object.keys(score).map(function(k){return {i:+k,s:score[k]}}).sort(function(a,b){return b.s-a.s}).slice(0,60);
+  // explicit tiers, as the parent asked: a chapter title carrying the phrase, then a book
+  // title, then the body, then plain word coverage, then fuzzy. Inside a tier the shorter
+  // title wins and then the denser match.
+  function nz(x){return (x||'').replace(/[\u064B-\u0652\u0670\u0640\u0653-\u0655]/g,'').replace(/\s+/g,' ').trim()}
+  var qn=nz(q);
+  var ranked=Object.keys(score).map(function(k){
+    var t=titles[k]||[], tt=t[1]||'', bt=t[5]||'', tx=texts[k]||'';
+    var tier=5;
+    if(qn){
+      var inTitle=nz(tt).indexOf(qn)>=0;
+      var inBook=nz(bt).indexOf(qn)>=0;
+      var inText=tx?nz(tx).indexOf(qn)>=0:false;
+      if(inTitle) tier=1; else if(inBook) tier=2; else if(inText) tier=3;
+    }
+    if(tier===5 && need[k]===terms.length) tier=4;
+    return {i:+k,s:score[k],tier:tier,tl:tt.length||999,dens:score[k]/Math.max(1,tt.length)};
+  });
+  ranked.sort(function(a,b){
+    if(a.tier!==b.tier) return a.tier-b.tier;
+    if(a.tier===1||a.tier===2){ if(a.tl!==b.tl) return a.tl-b.tl; }
+    if(Math.abs(a.dens-b.dens)>0.001) return b.dens-a.dens;
+    return b.s-a.s;
+  });
+  var out=ranked.map(function(x){return {i:x.i,s:x.s}}).slice(0,60);
   var ms=Math.round(((typeof performance!=='undefined'&&performance.now)?performance.now():Date.now())-t0);
   return {out:out,ms:ms,fuzzyUsed:fuzzyUsed,terms:terms,phr:phr,score:score,hits:hits,need:need,maxNeed:maxNeed};
 }
